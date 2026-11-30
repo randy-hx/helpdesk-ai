@@ -190,9 +190,16 @@ export async function dbSaveTimeSession(session){
   if(r.error)console.error('dbSaveTimeSession',r.error);
 }
 export async function dbGetAllTimeSessions(){
-  var r=await supabase.from('time_sessions').select('*').order('started_at',{ascending:false});
-  if(r.error){console.error('dbGetAllTimeSessions',r.error);return[];}
-  return r.data||[];
+  // Supabase returns max 1000 rows per request — page through so monthly totals stay accurate as data grows
+  var all=[];var from=0;var size=1000;
+  for(var guard=0;guard<200;guard++){
+    var r=await supabase.from('time_sessions').select('*').order('started_at',{ascending:false}).order('id',{ascending:true}).range(from,from+size-1);
+    if(r.error){console.error('dbGetAllTimeSessions',r.error);return all;}
+    var rows=r.data||[];all=all.concat(rows);
+    if(rows.length<size)break;
+    from+=size;
+  }
+  return all;
 }
 
 // ── Direct Chats ───────────────────────────────────────────────────────────
