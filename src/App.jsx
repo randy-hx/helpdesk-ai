@@ -1132,6 +1132,66 @@ export default function App(){
   </ErrorBoundary>;
 }
 // ── Dashboard ─────────────────────────────────────────────────────────────────
+// ── Technician Hours Report (Daily / Monthly, PHT) ───────────────────────────
+function phtDateKey(ms){return new Date(ms+8*3600000).toISOString().slice(0,10);}
+function phtShiftDayKey(offsetDays){return phtDateKey(Date.now()+offsetDays*86400000);}
+function phtShiftMonthKey(offsetMonths){var d=new Date(Date.now()+8*3600000);var m=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+offsetMonths,1));return m.toISOString().slice(0,7);}
+function phtKeyLabel(key){if(key.length===7){var p=key.split("-");return new Date(Date.UTC(parseInt(p[0]),parseInt(p[1])-1,1)).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"});}var q=key.split("-");return new Date(Date.UTC(parseInt(q[0]),parseInt(q[1])-1,parseInt(q[2]))).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});}
+function validTimeSessions(sessions){return(sessions||[]).filter(function(s){var d=Number(s.duration_minutes);return s.ended_at&&s.started_at&&d>0&&d<TIMER_MAX_VALID_MINS;}).map(function(s){var k=phtDateKey(new Date(s.started_at).getTime());return{user_id:s.user_id,ticket_id:s.ticket_id,mins:Number(s.duration_minutes),day:k,month:k.slice(0,7)};});}
+function sumMinsFor(valid,field,key){var t=0;for(var i=0;i<valid.length;i++){if(valid[i][field]===key)t+=valid[i].mins;}return t;}
+function fmtHrs(mins){return(Math.round((mins/60)*100)/100).toFixed(2)+" hrs";}
+function TechHoursReport(p){
+  var users=p.users||[];var tickets=p.tickets||[];var valid=p.valid||[];var isMobile=p.isMobile;
+  var[mode,setMode]=useState("daily");
+  var[dayOff,setDayOff]=useState(0);
+  var[monOff,setMonOff]=useState(0);
+  var field=mode==="daily"?"day":"month";
+  var key=mode==="daily"?phtShiftDayKey(dayOff):phtShiftMonthKey(monOff);
+  var off=mode==="daily"?dayOff:monOff;
+  function shift(n){if(mode==="daily")setDayOff(function(v){return Math.min(0,v+n);});else setMonOff(function(v){return Math.min(0,v+n);});}
+  var rows=useMemo(function(){
+    var inRange=valid.filter(function(s){return s[field]===key;});
+    var map={};
+    inRange.forEach(function(s){if(!map[s.user_id])map[s.user_id]={mins:0,sessions:0,tix:{}};map[s.user_id].mins+=s.mins;map[s.user_id].sessions+=1;if(s.ticket_id)map[s.user_id].tix[s.ticket_id]=true;});
+    var techIds=users.filter(function(u){return["it_technician","it_manager"].includes(u.role);}).map(function(u){return u.id;});
+    var ids=techIds.slice();Object.keys(map).forEach(function(id){if(ids.indexOf(id)===-1)ids.push(id);});
+    return ids.map(function(id){var u=users.find(function(x){return x.id===id;})||{id:id,name:"Unknown user"};var m=map[id]||{mins:0,sessions:0,tix:{}};return{id:id,name:u.name,mins:m.mins,sessions:m.sessions,tickets:Object.keys(m.tix).length};}).sort(function(a,b){return b.mins-a.mins;});
+  },[valid,users,field,key]);
+  var totalMins=rows.reduce(function(s,r){return s+r.mins;},0);
+  var maxMins=rows.reduce(function(m,r){return Math.max(m,r.mins);},0);
+  var activeTechs=rows.filter(function(r){return r.mins>0;}).length;
+  var tabBtn=function(val,label){var on=mode===val;return<button key={val} onClick={function(){setMode(val);}} style={{flex:1,padding:"8px 10px",border:"none",borderRadius:8,cursor:"pointer",fontSize:12,fontWeight:700,background:on?"#6366f1":"transparent",color:on?"#fff":"#475569"}}>{label}</button>;};
+  var navBtn={border:"1px solid #e2e8f0",background:"#fff",borderRadius:8,width:36,height:36,cursor:"pointer",fontSize:16,fontWeight:700,color:"#475569",flexShrink:0};
+  return<Card style={{marginTop:14}}>
+    <div style={{display:"flex",flexDirection:isMobile?"column":"row",justifyContent:"space-between",alignItems:isMobile?"stretch":"center",gap:10,marginBottom:12}}>
+      <div><div style={{fontWeight:700,color:"#1e293b",fontSize:13}}>🕐 Technician Hours Report</div><div style={{fontSize:10,color:"#94a3b8",marginTop:2}}>Completed timer sessions · Philippine Time (PHT)</div></div>
+      <div style={{display:"flex",background:"#f1f5f9",borderRadius:10,padding:3,minWidth:isMobile?"auto":220}}>{tabBtn("daily","Daily")}{tabBtn("monthly","Monthly")}</div>
+    </div>
+    <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+      <button style={navBtn} onClick={function(){shift(-1);}} aria-label="Previous">‹</button>
+      <div style={{flex:1,textAlign:"center",fontWeight:700,fontSize:13,color:"#1e293b"}}>{phtKeyLabel(key)}{off===0&&<span style={{marginLeft:6,fontSize:10,color:"#10b981",fontWeight:700}}>{mode==="daily"?"(Today)":"(This Month)"}</span>}</div>
+      <button style={Object.assign({},navBtn,{opacity:off===0?0.35:1,cursor:off===0?"default":"pointer"})} disabled={off===0} onClick={function(){shift(1);}} aria-label="Next">›</button>
+      {off!==0&&<Btn size="sm" variant="ghost" onClick={function(){if(mode==="daily")setDayOff(0);else setMonOff(0);}}>{mode==="daily"?"Today":"This Month"}</Btn>}
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:12}}>
+      <div style={{background:"#f5f3ff",borderRadius:10,padding:"10px 8px",textAlign:"center"}}><div style={{fontSize:isMobile?16:20,fontWeight:800,color:"#7c3aed"}}>{fmtHrs(totalMins)}</div><div style={{fontSize:9,color:"#64748b",textTransform:"uppercase",fontWeight:700,marginTop:2}}>Total Hours</div></div>
+      <div style={{background:"#eef2ff",borderRadius:10,padding:"10px 8px",textAlign:"center"}}><div style={{fontSize:isMobile?16:20,fontWeight:800,color:"#4f46e5"}}>{fmtDuration(totalMins)}</div><div style={{fontSize:9,color:"#64748b",textTransform:"uppercase",fontWeight:700,marginTop:2}}>Time Worked</div></div>
+      <div style={{background:"#ecfdf5",borderRadius:10,padding:"10px 8px",textAlign:"center"}}><div style={{fontSize:isMobile?16:20,fontWeight:800,color:"#059669"}}>{activeTechs}</div><div style={{fontSize:9,color:"#64748b",textTransform:"uppercase",fontWeight:700,marginTop:2}}>Techs Logged</div></div>
+    </div>
+    {rows.length===0&&<div style={{color:"#94a3b8",fontSize:12,textAlign:"center",padding:10}}>No technicians yet.</div>}
+    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {rows.map(function(r){var pct=maxMins>0?Math.round(r.mins/maxMins*100):0;return<div key={r.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",border:"1px solid #f1f5f9",borderRadius:10,opacity:r.mins>0?1:0.55}}>
+        <Avatar name={r.name} id={r.id} size={28}/>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}><span style={{fontSize:12,fontWeight:700,color:"#1e293b",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.name}</span><span style={{fontSize:12,fontWeight:800,color:"#7c3aed",flexShrink:0}}>{fmtHrs(r.mins)}</span></div>
+          <div style={{background:"#e2e8f0",borderRadius:4,height:5,marginTop:5}}><div style={{background:"#8b5cf6",height:5,borderRadius:4,width:pct+"%"}}/></div>
+          <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>{fmtDuration(r.mins)} · {r.sessions} session{r.sessions!==1?"s":""} · {r.tickets} ticket{r.tickets!==1?"s":""}</div>
+        </div>
+      </div>;})}
+    </div>
+  </Card>;
+}
+
 function PageDashboard(p){
   var tickets=p.tickets;var allTickets=p.allTickets||p.tickets;var users=p.users;var ticketTypes=p.ticketTypes;var setPage=p.setPage;var setSelTicket=p.setSelTicket;var breaches=p.breaches||[];var isMobile=p.isMobile;var allTimeSessions=p.allTimeSessions||[];
   var byStatus=ALL_STATUSES.map(function(s){return{name:s,value:tickets.filter(function(t){return t.status===s;}).length,color:STATUS_META[s].color};});
@@ -1139,6 +1199,9 @@ function PageDashboard(p){
   var techs=users.filter(function(u){return["it_technician","it_manager"].includes(u.role);});
   var byType=ticketTypes.map(function(tt,i){return{name:tt.name,value:tickets.filter(function(t){return t.typeId===tt.id;}).length,fill:PAL[i%PAL.length]};}).filter(function(x){return x.value>0;}).sort(function(a,b){return b.value-a.value;});
   var totalLoggedMins=allTimeSessions.filter(function(s){return s.ended_at&&s.duration_minutes!=null&&s.duration_minutes>0&&s.duration_minutes<480;}).reduce(function(sum,s){return sum+(s.duration_minutes||0);},0);
+  var validTS=useMemo(function(){return validTimeSessions(allTimeSessions);},[allTimeSessions]);
+  var todayMins=sumMinsFor(validTS,"day",phtShiftDayKey(0));
+  var monthMins=sumMinsFor(validTS,"month",phtShiftMonthKey(0));
   return<div>
     <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr 1fr":"repeat(auto-fill,minmax(150px,1fr))",gap:10,marginBottom:16}}>
       <Stat label="Total" value={tickets.length} icon="🎫" color="#6366f1" help="All active (non-deleted) tickets in the system."/>
@@ -1148,6 +1211,8 @@ function PageDashboard(p){
       <Stat label="Escalated" value={tickets.filter(function(t){return t.status==="Escalated";}).length} icon="🔺" color="#7c3aed" help="Raised to senior staff."/>
       <Stat label="Closed" value={allTickets.filter(function(t){return t.status==="Closed";}).length} icon="✅" color="#10b981" help="Fully resolved and closed tickets."/>
       <Stat label="IT Hours Logged" value={fmtDuration(totalLoggedMins)} icon="🕐" color="#8b5cf6" sub="actual time worked" help="Real work time logged by IT staff using the Start/Stop timer."/>
+      <Stat label="Hours Today" value={fmtHrs(todayMins)} icon="📅" color="#7c3aed" sub={fmtDuration(todayMins)+" · all techs"} help="Total hours logged by all technicians today (Philippine Time). Counts completed timer sessions only."/>
+      <Stat label="Hours This Month" value={fmtHrs(monthMins)} icon="🗓️" color="#4f46e5" sub={fmtDuration(monthMins)+" · all techs"} help="Total hours logged by all technicians this calendar month (Philippine Time). Counts completed timer sessions only."/>
     </div>
     <div style={{background:breaches.length>0?"#fef2f2":"#f0fdf4",border:"2px solid "+(breaches.length>0?"#ef4444":"#bbf7d0"),borderRadius:12,padding:14,marginBottom:16}}>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:breaches.length>0?12:0}}>
@@ -1171,6 +1236,7 @@ function PageDashboard(p){
       <Card><div style={{fontWeight:700,color:"#1e293b",marginBottom:12,fontSize:13}}>Technician Workload</div>{techs.length===0&&<div style={{color:"#94a3b8",fontSize:12}}>No technicians yet.</div>}{techs.map(function(t){var open=tickets.filter(function(tk){return tk.assignedTo===t.id&&tk.status!=="Closed";}).length;var total=tickets.filter(function(tk){return tk.assignedTo===t.id;}).length;var techMins=allTimeSessions.filter(function(s){return s.user_id===t.id&&s.ended_at&&s.duration_minutes!=null&&s.duration_minutes>0&&s.duration_minutes<480;}).reduce(function(sum,s){return sum+(s.duration_minutes||0);},0);return<div key={t.id} style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}><Avatar name={t.name} id={t.id} size={26}/><div style={{flex:1}}><div style={{display:"flex",justifyContent:"space-between",fontSize:12,fontWeight:600}}><span>{t.name}</span><span style={{color:"#6366f1"}}>{open}/{total} · <span style={{color:"#8b5cf6"}}>{fmtDuration(techMins)}</span></span></div><div style={{background:"#e2e8f0",borderRadius:4,height:5,marginTop:4}}><div style={{background:"#6366f1",height:5,borderRadius:4,width:(total?Math.min(100,Math.round(open/total*100)):0)+"%"}}/></div></div></div>;})}</Card>
       <Card><div style={{fontWeight:700,color:"#1e293b",marginBottom:12,fontSize:13}}>Tickets by Type</div>{byType.length===0&&<div style={{color:"#94a3b8",fontSize:12}}>No tickets yet.</div>}{byType.slice(0,6).map(function(t,i){return<div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"5px 0",borderBottom:"1px solid #f1f5f9"}}><span style={{fontSize:12,color:"#475569"}}>{t.name}</span><Badge label={t.value} color={PAL[i%PAL.length]}/></div>;})}</Card>
     </div>
+    <TechHoursReport users={users} tickets={tickets} valid={validTS} isMobile={isMobile}/>
   </div>;
 }
 
