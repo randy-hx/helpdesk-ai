@@ -351,7 +351,7 @@ function TicketChat(p){
   var[msgs,setMsgs]=useState([]);var[text,setText]=useState("");var[sending,setSending]=useState(false);var bottomRef=useRef(null);
   useEffect(function(){dbGetChats(ticketId).then(function(data){setMsgs(data);});var sub=supabase.channel("chat-"+ticketId).on("postgres_changes",{event:"INSERT",schema:"public",table:"ticket_chats",filter:"ticket_id=eq."+ticketId},function(payload){setMsgs(function(prev){if(prev.find(function(m){return m.id===payload.new.id;}))return prev;return prev.concat([payload.new]);});}).subscribe();return function(){supabase.removeChannel(sub);};},[ticketId]);
   useEffect(function(){if(bottomRef.current)bottomRef.current.scrollIntoView({behavior:"smooth"});},[msgs]);
-  async function send(){var trimmed=text.trim();if(!trimmed||sending)return;setSending(true);var msg={id:uid(),ticket_id:ticketId,user_id:curUser.id,message:trimmed,created_at:new Date().toISOString()};setMsgs(function(prev){return prev.concat([msg]);});setText("");setSending(false);await dbSaveChat(msg);if(ticket){var emails=getTicketEmails(ticket,users).filter(function(e){var sender=users.find(function(u){return u.id===curUser.id;});return !sender||e!==sender.email;});notifyUsers(emails,"💬 New Chat Message — "+ticket.title,"A new chat message was posted on ticket #"+ticket.id.slice(-8)+".\n\nTicket: "+ticket.title+"\nFrom: "+curUser.name+"\n\nMessage:\n"+trimmed+"\n\nLog in to Hoptix to view the full conversation.");}}
+  async function send(){var trimmed=text.trim();if(!trimmed||sending)return;setSending(true);var msg={id:uid(),ticket_id:ticketId,user_id:curUser.id,message:trimmed,created_at:new Date().toISOString()};setMsgs(function(prev){return prev.concat([msg]);});setText("");setSending(false);await dbSaveChat(msg);if(ticket){/* chat email removed — email limited to alerts only */}}
   function fu(id){return users.find(function(u){return u.id===id;});}
   return<div style={{display:"flex",flexDirection:"column",height:380}}>
     <div style={{flex:1,overflowY:"auto",padding:"4px 0",marginBottom:8,WebkitOverflowScrolling:"touch"}}>
@@ -751,7 +751,7 @@ function PageTeamChat(p){
     var msg={id:uid(),from_id:curUser.id,to_id:dmTarget.id,message:trimmed,created_at:new Date().toISOString()};
     setDmMsgs(function(prev){return prev.concat([msg]);});setDmText("");setDmSending(false);setShowDmEmoji(false);
     await dbSaveDirectChat(msg);
-    if(dmTarget.email){var dmConvKey="dm_email_"+[curUser.id,dmTarget.id].sort().join("_");var lastSent=null;try{lastSent=localStorage.getItem(dmConvKey);}catch(e){}var cooldownOk=!lastSent||(Date.now()-parseInt(lastSent))>3600000;if(cooldownOk){callSendEmail({to:dmTarget.email,subject:"💬 New Direct Message from "+curUser.name,body:curUser.name+" sent you a direct message on Hoptix.\n\nMessage:\n"+trimmed+"\n\nLog in to Hoptix to reply."});try{localStorage.setItem(dmConvKey,String(Date.now()));}catch(e){}}}
+    /* DM emails removed — email limited to alerts only; DMs show as unread in Team Chat */
   }
   var[groups,setGroups]=useState([]);
   var[selGroup,setSelGroup]=useState(null);
@@ -1285,8 +1285,7 @@ function PageNewTicket(p){
     var emails=getTicketEmails(preview.draft,users);
     var subjNew="🎫 New Ticket: "+preview.draft.title;
     var bodyNew="A new support ticket has been submitted.\n\nTicket: "+preview.draft.title+"\nType: "+(tt2?tt2.name:"—")+"\nPriority: "+(PRI_META[preview.draft.priority]?.label||preview.draft.priority)+"\nSubmitted By: "+(users.find(function(u){return u.id===preview.draft.submittedBy;})?.name||"Unknown")+"\nAssigned To: "+(assignedUser?assignedUser.name:"Unassigned")+"\n\nDescription:\n"+preview.draft.description.slice(0,300)+(preview.draft.description.length>300?"…":"");
-    notifyUsers(emails,subjNew,bodyNew);
-    notifyAdmin("🎫 New Ticket Created — "+preview.draft.title,bodyNew);
+    /* Email limited to alerts only — new-ticket updates go to the in-app bell */
     createNotificationsForTicket(preview.draft,users,"New ticket submitted: "+preview.draft.title,"ticket",null);
     var newId=preview.draft.id;
     setPreview(null);
@@ -1451,8 +1450,7 @@ function TicketDetail(p){
       var emails=getTicketEmails(ticket,users).filter(function(e){var me=users.find(function(u){return u.id===curUser.id;});return !me||e!==me.email;});
       var subjStatus="🔄 Ticket Updated: "+ticket.title+" → "+status;
       var bodyStatus="A ticket status has been changed.\n\nTicket: "+ticket.title+"\nNew Status: "+status+"\nAssigned To: "+assigneeName+"\nChanged By: "+curUser.name+"\n"+(note?"Note: "+note+"\n":"");
-      notifyUsers(emails,subjStatus,bodyStatus);
-      notifyAdmin("🔄 Ticket Status Updated — "+ticket.title,bodyStatus);
+      /* Email limited to alerts only — status updates go to the in-app bell */
       createNotificationsForTicket(ticket,users,"Status changed to "+status+": "+ticket.title,"status",curUser.id);
       if(status==="Closed"){var latestSessions=allTimeSessions.filter(function(s){return s.ticket_id===ticket.id&&s.ended_at;});if(latestSessions.length===0&&stoppedMins<=0){notifyAdmin("⚠️ Ticket Closed Without Timer — "+ticket.title,"A ticket was closed without any IT work time being logged.\n\nTicket: "+ticket.title+"\nClosed By: "+curUser.name+"\nAssigned To: "+assigneeName);}}
     }
@@ -1473,7 +1471,7 @@ function TicketDetail(p){
     setTickets(function(prev){return prev.map(function(t){if(t.id!==ticket.id)return t;return Object.assign({},t,{conversations:finalConvs});});});
     await dbSaveTicket(Object.assign({},ticket,{conversations:finalConvs}));
     addLog("EMAIL_SENT",ticket.id,"Email to "+msgTo+(ccStr?" CC: "+ccStr:""));
-    if(allOk){var notifEmails=getTicketEmails(ticket,users).filter(function(e){return !toList.includes(e)&&e!==curUser.email;});notifyUsers(notifEmails,"📧 Email Sent on Ticket: "+ticket.title,"An email was sent on ticket: "+ticket.title+"\n\nFrom: "+curUser.name+"\nTo: "+msgTo+"\nSubject: "+msgSubj);createNotificationsForTicket(ticket,users,"Email sent by "+curUser.name+": "+msgSubj,"email",curUser.id);}
+    if(allOk){var notifEmails=getTicketEmails(ticket,users).filter(function(e){return !toList.includes(e)&&e!==curUser.email;});createNotificationsForTicket(ticket,users,"Email sent by "+curUser.name+": "+msgSubj,"email",curUser.id);}
     showToast(allOk?"📧 Email sent!":"⚠️ Failed",allOk?"ok":"error");
     setEmailSending(false);
     if(allOk){setMsgTo("");setMsgCC("");setMsgBody("");}
